@@ -1,0 +1,243 @@
+
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>DRID SUBWAY 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#101d30;font-family:Arial;color:white;touch-action:none}
+canvas{display:block}
+#hud{position:absolute;top:12px;left:0;width:100%;display:flex;justify-content:space-around;z-index:2;font-size:18px;font-weight:bold;text-shadow:0 2px 5px black}
+#menu{position:absolute;inset:0;z-index:5;background:linear-gradient(#10223bdc,#07101eeF);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+h1{font-size:38px;color:#ffd83d;text-shadow:0 4px 0 #a34d08}
+button{border:0;border-radius:14px;padding:14px 25px;background:#ffca28;color:#222;font-weight:bold;font-size:19px;margin:8px}
+#controls{position:absolute;bottom:18px;left:0;width:100%;display:flex;justify-content:space-around;z-index:3}
+#controls button{background:#ffffffcc;font-size:24px;padding:13px 19px}
+#help{font-size:13px;color:#ddd}
+</style>
+</head>
+<body>
+<div id="hud">
+ <span>⭐ <b id="score">0</b></span>
+ <span>🪙 <b id="coins">0</b></span>
+ <span>🏆 DRID</span>
+</div>
+<div id="menu">
+ <h1>DRID SUBWAY</h1>
+ <h2>🚆 مغامرة المترو</h2>
+ <p>اجمع العملات وتجنب القطارات والحواجز!</p>
+ <button onclick="start()">▶ ابدأ اللعب</button>
+ <p id="help">اسحب يمين ويسار للتحرك وفوق للقفز وتحت للانزلاق</p>
+</div>
+<div id="controls">
+ <button onclick="move(-1)">⬅</button>
+ <button onclick="jump()">⬆</button>
+ <button onclick="slide()">⬇</button>
+ <button onclick="move(1)">➡</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x8bd4ff);
+scene.fog=new THREE.Fog(0x8bd4ff,35,110);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,200);
+camera.position.set(0,5,10);
+camera.lookAt(0,1,-8);
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x566677,2));
+const sun=new THREE.DirectionalLight(0xffffff,2);
+sun.position.set(-5,12,7);
+sun.castShadow=true;
+scene.add(sun);
+
+function mat(color){return new THREE.MeshStandardMaterial({color,roughness:.7})}
+const colors={
+ road:mat(0x303c49),rail:mat(0xc4d4df),
+ gold:mat(0xffca28),red:mat(0xe83c32),
+ blue:mat(0x1976d2),skin:mat(0xffc28c),
+ black:mat(0x222633),white:mat(0xffffff),
+ green:mat(0x28a75a)
+};
+function box(x,y,z,w,h,d,m){
+ let o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);
+ o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;
+ scene.add(o);return o;
+}
+
+// أرضية ومسارات
+box(0,-.25,-35,12,.5,100,colors.road);
+for(let x of [-4,-2,0,2,4]){
+ box(x,.02,-35,.09,.08,100,colors.rail);
+}
+for(let z=-80;z<15;z+=3){
+ for(let x of [-3,-1,1,3]){
+  box(x,-.02,z,.16,.12,2.5,colors.rail);
+ }
+}
+
+// مباني جانبية
+for(let z=-90;z<15;z+=9){
+ for(let side of [-1,1]){
+ let h=5+Math.random()*10;
+ let b=box(side*9,h/2-0.1,z,4,h,7,
+ mat([0x687e9d,0x879caa,0x9b839b,0x587c83][Math.floor(Math.random()*4)]));
+ }
+}
+
+// الشخصية
+const player=new THREE.Group();
+scene.add(player);
+function part(w,h,d,x,y,z,m){
+ const p=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);
+ p.position.set(x,y,z);p.castShadow=true;
+ player.add(p);return p;
+}
+part(.65,.8,.4,0,1.55,0,colors.blue);
+part(.62,.62,.55,0,2.25,0,colors.skin);
+part(.65,.19,.6,0,2.65,0,colors.black);
+part(.13,.13,.08,-.16,2.3,-.29,colors.black);
+part(.13,.13,.08,.16,2.3,-.29,colors.black);
+const legs=[];
+for(let x of [-.2,.2]){
+ legs.push(part(.22,.65,.25,x,.72,0,colors.black));
+}
+const arms=[];
+for(let x of [-.48,.48]){
+ arms.push(part(.2,.7,.22,x,1.65,0,colors.skin));
+}
+player.position.z=3;
+let lane=0,jumping=false,sliding=false;
+let jumpTime=0,slideTime=0;
+
+const objects=[];
+function obstacle(){
+ let lane=Math.floor(Math.random()*3)-1;
+ let type=Math.random()<.65?"train":"barrier";
+ let group=new THREE.Group();
+ scene.add(group);
+ let x=lane*2;
+ if(type==="train"){
+  let body=new THREE.Mesh(new THREE.BoxGeometry(1.8,3.4,5),colors.red);
+  body.position.y=1.8;group.add(body);
+  for(let y of [1.1,2.2]){
+   let win=new THREE.Mesh(new THREE.BoxGeometry(1.4,.65,.04),colors.blue);
+   win.position.set(0,y,-2.53);group.add(win);
+  }
+  for(let side of [-.6,.6]){
+   let wheel=new THREE.Mesh(new THREE.CylinderGeometry(.24,.24,.16,12),colors.black);
+   wheel.rotation.z=Math.PI/2;
+   wheel.position.set(side,.4,1.3);group.add(wheel);
+  }
+ }else{
+  let b=new THREE.Mesh(new THREE.BoxGeometry(1.5,1.5,.8),colors.gold);
+  b.position.y=.8;group.add(b);
+ }
+ group.position.set(x,0,-85);
+ objects.push({group,type,lane});
+}
+const coinsList=[];
+function coin(){
+ let lane=Math.floor(Math.random()*3)-1;
+ let c=new THREE.Mesh(new THREE.TorusGeometry(.35,.12,8,20),colors.gold);
+ c.position.set(lane*2,1.4,-80);
+ scene.add(c);coinsList.push(c);
+}
+let score=0,coins=0,running=false,speed=.48;
+function move(d){if(running)lane=Math.max(-1,Math.min(1,lane+d))}
+function jump(){if(running&&!jumping&&!sliding){jumping=true;jumpTime=0}}
+function slide(){if(running&&!jumping&&!sliding){sliding=true;slideTime=0}}
+function start(){
+ document.getElementById("menu").style.display="none";
+ objects.forEach(o=>scene.remove(o.group));objects.length=0;
+ coinsList.forEach(c=>scene.remove(c));coinsList.length=0;
+ score=0;coins=0;lane=0;speed=.48;running=true;
+ player.position.set(0,0,3);
+}
+function end(){
+ running=false;
+ document.getElementById("menu").style.display="flex";
+ document.querySelector("#menu h2").textContent="انتهت اللعبة!";
+ document.querySelector("#menu p").textContent="النقاط: "+score+" | العملات: "+coins;
+}
+let spawn=0,coinSpawn=0;
+function animate(){
+ requestAnimationFrame(animate);
+ if(running){
+  score++;
+  document.getElementById("score").textContent=score;
+  document.getElementById("coins").textContent=coins;
+  player.position.x+=(lane*2-player.position.x)*.18;
+  player.rotation.z=(lane*2-player.position.x)*.04;
+  if(jumping){
+   jumpTime+=.055;
+   player.position.y=Math.sin(Math.PI*jumpTime)*2;
+   if(jumpTime>=1){jumping=false;player.position.y=0}
+  }
+  if(sliding){
+   slideTime+=.045;
+   player.scale.y=.55;
+   if(slideTime>=1){sliding=false;player.scale.y=1}
+  }
+  legs.forEach((l,i)=>l.rotation.x=Math.sin(score*.15+i*Math.PI)*.6);
+  arms.forEach((a,i)=>a.rotation.x=Math.sin(score*.15+i*Math.PI)*.4);
+  spawn++;
+  if(spawn>85){obstacle();spawn=0}
+  coinSpawn++;
+  if(coinSpawn>48){coin();coinSpawn=0}
+  for(let i=objects.length-1;i>=0;i--){
+   let o=objects[i];
+   o.group.position.z+=speed;
+   if(Math.abs(o.group.position.z-player.position.z)<2.3&&o.lane===lane){
+    if(o.type==="train"||(!jumping&&!sliding))end();
+   }
+   if(o.group.position.z>12){
+    scene.remove(o.group);objects.splice(i,1);
+   }
+  }
+  for(let i=coinsList.length-1;i>=0;i--){
+   let c=coinsList[i];c.position.z+=speed;
+   c.rotation.y+=.1;
+   if(Math.abs(c.position.z-player.position.z)<1.3&&Math.abs(c.position.x-player.position.x)<.9){
+    coins++;scene.remove(c);coinsList.splice(i,1);continue;
+   }
+   if(c.position.z>12){scene.remove(c);coinsList.splice(i,1)}
+  }
+ }
+ renderer.render(scene,camera);
+}
+animate();
+
+// التحكم باللمس
+let sx=0,sy=0;
+addEventListener("touchstart",e=>{
+ sx=e.changedTouches[0].clientX;
+ sy=e.changedTouches[0].clientY;
+},{passive:true});
+addEventListener("touchend",e=>{
+ let dx=e.changedTouches[0].clientX-sx;
+ let dy=e.changedTouches[0].clientY-sy;
+ if(Math.abs(dx)>35){move(dx>0?1:-1)}
+ else if(Math.abs(dy)>35){dy<0?jump():slide()}
+},{passive:true});
+addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft"||e.key==="a")move(-1);
+ if(e.key==="ArrowRight"||e.key==="d")move(1);
+ if(e.key==="ArrowUp"||e.key===" ")jump();
+ if(e.key==="ArrowDown")slide();
+});
+addEventListener("resize",()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
